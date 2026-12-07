@@ -4,31 +4,10 @@ using System.Text;
 
 namespace LLimit;
 
-public static class DashboardRoutes
+internal sealed class DashboardAuthFilter(IConfiguration cfg) : IEndpointFilter
 {
-    public static void MapDashboard(this WebApplication app)
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
     {
-        var dash = app.MapGroup("/dashboard");
-
-        // Public routes (no auth)
-        dash.MapGet("/login", LoginPage);
-        dash.MapPost("/login", HandleLogin);
-
-        // Protected routes
-        var authed = dash.AddEndpointFilter(DashboardAuthFilter);
-        authed.MapGet("/", Overview);
-        authed.MapGet("/projects/{id}", ProjectDetail);
-        authed.MapGet("/projects/{id}/logs", LogViewer);
-        authed.MapGet("/projects/{id}/settings", ProjectSettings);
-        authed.MapPost("/projects/{id}/settings", SaveProjectSettings);
-        authed.MapGet("/pricing", PricingPage);
-    }
-
-    // ── Auth Filter ──
-
-    private static async ValueTask<object?> DashboardAuthFilter(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
-    {
-        var cfg = ctx.HttpContext.RequestServices.GetRequiredService<IConfiguration>();
         var adminToken = cfg["LLIMIT_ADMIN_TOKEN"];
         if (string.IsNullOrEmpty(adminToken))
         {
@@ -45,6 +24,27 @@ public static class DashboardRoutes
         }
 
         return await next(ctx);
+    }
+}
+
+public static class DashboardRoutes
+{
+    public static void MapDashboard(this WebApplication app)
+    {
+        var dash = app.MapGroup("/dashboard").WithTags("Dashboard");
+
+        // Public routes (no auth)
+        dash.MapGet("/login", LoginPage);
+        dash.MapPost("/login", HandleLogin);
+
+        // Protected routes
+        var authed = dash.MapGroup("").AddEndpointFilter<DashboardAuthFilter>();
+        authed.MapGet("/", Overview);
+        authed.MapGet("/projects/{id}", ProjectDetail);
+        authed.MapGet("/projects/{id}/logs", LogViewer);
+        authed.MapGet("/projects/{id}/settings", ProjectSettings);
+        authed.MapPost("/projects/{id}/settings", SaveProjectSettings);
+        authed.MapGet("/pricing", PricingPage);
     }
 
     // ── Login ──

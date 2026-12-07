@@ -19,6 +19,7 @@ builder.Services.AddHttpClient("Azure", client =>
     client.Timeout = TimeSpan.FromMinutes(5);
 });
 builder.Services.AddHttpClient(); // default client for LiteLLM fetch
+builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
@@ -73,6 +74,9 @@ _ = Task.Run(async () =>
         }
     }
 }, shutdownToken);
+
+// ── OpenAPI ──
+app.MapOpenApi();
 
 // ── Health ──
 app.MapGet("/health", (Store s) =>
