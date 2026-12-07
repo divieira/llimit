@@ -3,11 +3,38 @@ using System.Text;
 
 namespace LLimit;
 
+internal sealed class AdminAuthFilter(IConfiguration cfg) : IEndpointFilter
+{
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
+    {
+        var adminToken = cfg["LLIMIT_ADMIN_TOKEN"];
+        if (string.IsNullOrEmpty(adminToken))
+        {
+            ctx.HttpContext.Response.StatusCode = 500;
+            return new { error = "admin token not configured" };
+        }
+
+        var auth = ctx.HttpContext.Request.Headers.Authorization.FirstOrDefault();
+        if (auth is null || !auth.StartsWith("Bearer ") ||
+            !CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(auth[7..]),
+                Encoding.UTF8.GetBytes(adminToken)))
+        {
+            ctx.HttpContext.Response.StatusCode = 401;
+            return new { error = "unauthorized" };
+        }
+
+        return await next(ctx);
+    }
+}
+
 public static class AdminRoutes
 {
     public static void MapAdmin(this WebApplication app)
     {
-        var admin = app.MapGroup("/api/v1").AddEndpointFilter(AdminAuthFilter);
+        var admin = app.MapGroup("/api/v1")
+            .AddEndpointFilter<AdminAuthFilter>()
+            .WithTags("Admin");
 
         // Projects
         admin.MapGet("/projects", ListProjects);
@@ -30,29 +57,6 @@ public static class AdminRoutes
 
         // Diagnostics
         admin.MapGet("/diagnostics", GetDiagnostics);
-    }
-
-    private static async ValueTask<object?> AdminAuthFilter(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
-    {
-        var cfg = ctx.HttpContext.RequestServices.GetRequiredService<IConfiguration>();
-        var adminToken = cfg["LLIMIT_ADMIN_TOKEN"];
-        if (string.IsNullOrEmpty(adminToken))
-        {
-            ctx.HttpContext.Response.StatusCode = 500;
-            return new { error = "admin token not configured" };
-        }
-
-        var auth = ctx.HttpContext.Request.Headers.Authorization.FirstOrDefault();
-        if (auth is null || !auth.StartsWith("Bearer ") ||
-            !CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(auth[7..]),
-                Encoding.UTF8.GetBytes(adminToken)))
-        {
-            ctx.HttpContext.Response.StatusCode = 401;
-            return new { error = "unauthorized" };
-        }
-
-        return await next(ctx);
     }
 
     // ── Projects ──
@@ -141,23 +145,23 @@ public static class AdminRoutes
 
     // ── Usage & Logs ──
 
-    private static IResult GetUsage(string id, string? period, string? from, string? to, Store store)
+    private static IResult GetUsage(string id, [AsParameters] UsageQuery q, Store store)
     {
         var project = store.GetProject(id);
         if (project is null) return Results.NotFound(new { error = "project not found" });
 
-        var fromDate = from is not null && DateOnly.TryParse(from, out var fd) ? fd : (DateOnly?)null;
-        var toDate = to is not null && DateOnly.TryParse(to, out var td) ? td : (DateOnly?)null;
+        var fromDate = q.From is not null && DateOnly.TryParse(q.From, out var fd) ? fd : (DateOnly?)null;
+        var toDate = q.To is not null && DateOnly.TryParse(q.To, out var td) ? td : (DateOnly?)null;
         var usage = store.GetUsage(id, fromDate, toDate);
         return Results.Ok(usage);
     }
 
-    private static IResult GetLogs(string id, string? user, string? model, int? page, int? per_page, Store store)
+    private static IResult GetLogs(string id, [AsParameters] LogsQuery q, Store store)
     {
         var project = store.GetProject(id);
         if (project is null) return Results.NotFound(new { error = "project not found" });
 
-        var logs = store.GetLogs(id, user, model, page ?? 1, per_page ?? 50);
+        var logs = store.GetLogs(id, q.User, q.Model, q.Page ?? 1, q.per_page ?? 50);
         return Results.Ok(logs);
     }
 
@@ -231,3 +235,9 @@ public record UpdateProjectRequest(string? Name = null,
     bool? IsActive = null);
 
 public record UpsertPricingRequest(double InputPerMillion, double OutputPerMillion);
+
+// ── Query parameter records ([AsParameters]) ──
+
+internal record UsageQuery(string? Period, string? From, string? To);
+
+internal record LogsQuery(string? User, string? Model, int? Page, int? per_page);
